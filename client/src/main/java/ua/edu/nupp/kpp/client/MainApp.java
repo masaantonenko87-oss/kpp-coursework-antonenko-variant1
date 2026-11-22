@@ -12,12 +12,12 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
 
+import java.nio.file.Path;
 import java.util.List;
 
 public class MainApp extends Application {
 
     private final HttpItSupportClient apiClient = new HttpItSupportClient();
-    private final EquipmentCsvImporter csvImporter = new EquipmentCsvImporter();
 
     private final ObservableList<Category> categoriesData = FXCollections.observableArrayList();
     private final ObservableList<User> usersData = FXCollections.observableArrayList();
@@ -285,13 +285,88 @@ public class MainApp extends Application {
             clearFields(nameField, serialField, critField);
         });
 
-        Button importCsvBtn = new Button("Імпорт з CSV (тест)");
-        importCsvBtn.setOnAction(e -> safe(() -> {
-            Equipment imported = csvImporter.importFirstTestRow(apiClient);
-            reloadEquipment();
-            showInfo("Тестовий рядок успішно імпортовано з sample-data/equipment.csv:\n"
-                    + imported.getName() + " (" + imported.getSerialNumber() + "), критичність: " + imported.getCriticality());
-        }));
+        Button importCsvBtn = new Button("Імпортувати CSV");
+        Button cancelImportBtn = new Button("Скасувати імпорт");
+        cancelImportBtn.setDisable(true);
+
+        ProgressBar importProgressBar = new ProgressBar(0);
+        importProgressBar.setPrefWidth(200);
+
+        Label importStatusLabel = new Label("Готово до імпорту з sample-data/equipment.csv");
+
+        final ImportEquipmentTask[] activeTask = new ImportEquipmentTask[1];
+
+        importCsvBtn.setOnAction(e -> {
+            ImportEquipmentTask task = new ImportEquipmentTask(
+                    Path.of("sample-data", "equipment.csv"),
+                    (name, serialNumber, criticality) -> apiClient.addEquipment(name, serialNumber, criticality)
+            );
+            activeTask[0] = task;
+
+            importProgressBar.progressProperty().bind(task.progressProperty());
+            importStatusLabel.textProperty().bind(task.messageProperty());
+
+            importCsvBtn.setDisable(true);
+            cancelImportBtn.setDisable(false);
+
+            task.setOnSucceeded(event -> {
+                importProgressBar.progressProperty().unbind();
+                importStatusLabel.textProperty().unbind();
+
+                int importedCount = task.getValue();
+                importProgressBar.setProgress(1.0);
+                importStatusLabel.setText("Імпорт завершено. Додано записів: " + importedCount);
+
+                importCsvBtn.setDisable(false);
+                cancelImportBtn.setDisable(true);
+                activeTask[0] = null;
+
+                safe(this::reloadEquipment);
+                showInfo("Імпорт з CSV завершено. Успішно додано записів: " + importedCount);
+            });
+
+            task.setOnFailed(event -> {
+                importProgressBar.progressProperty().unbind();
+                importStatusLabel.textProperty().unbind();
+
+                importProgressBar.setProgress(0);
+                Throwable ex = task.getException();
+                String errorMessage = (ex != null && ex.getMessage() != null && !ex.getMessage().isBlank())
+                        ? ex.getMessage()
+                        : "Невідома помилка під час імпорту CSV.";
+                importStatusLabel.setText("Помилка імпорту: " + errorMessage);
+
+                importCsvBtn.setDisable(false);
+                cancelImportBtn.setDisable(true);
+                activeTask[0] = null;
+
+                showError(errorMessage);
+            });
+
+            task.setOnCancelled(event -> {
+                importProgressBar.progressProperty().unbind();
+                importStatusLabel.textProperty().unbind();
+
+                importProgressBar.setProgress(0);
+                importStatusLabel.setText("Імпорт скасовано користувачем.");
+
+                importCsvBtn.setDisable(false);
+                cancelImportBtn.setDisable(true);
+                activeTask[0] = null;
+
+                safe(this::reloadEquipment);
+            });
+
+            Thread importThread = new Thread(task, "equipment-csv-import-thread");
+            importThread.setDaemon(true);
+            importThread.start();
+        });
+
+        cancelImportBtn.setOnAction(e -> {
+            if (activeTask[0] != null && activeTask[0].isRunning()) {
+                activeTask[0].cancel();
+            }
+        });
 
         GridPane form = new GridPane();
         form.setHgap(10);
@@ -305,10 +380,15 @@ public class MainApp extends Application {
         GridPane.setHgrow(nameField, Priority.ALWAYS);
         GridPane.setHgrow(serialField, Priority.ALWAYS);
 
-        HBox buttons = new HBox(10, addBtn, updateBtn, deleteBtn, refreshBtn, clearBtn, importCsvBtn);
+        HBox buttons = new HBox(10, addBtn, updateBtn, deleteBtn, refreshBtn, clearBtn, importCsvBtn, cancelImportBtn);
         buttons.setAlignment(Pos.CENTER_LEFT);
 
-        VBox layout = new VBox(12, table, form, buttons);
+        HBox importStatusBox = new HBox(10, new Label("Прогрес імпорту:"), importProgressBar, importStatusLabel);
+        importStatusBox.setAlignment(Pos.CENTER_LEFT);
+        importStatusBox.setPadding(new Insets(6, 10, 6, 10));
+        importStatusBox.setStyle("-fx-background-color: #f0f4f8; -fx-border-color: #cbd5e1; -fx-border-radius: 4; -fx-background-radius: 4;");
+
+        VBox layout = new VBox(12, table, form, buttons, importStatusBox);
         layout.setPadding(new Insets(12));
         VBox.setVgrow(table, Priority.ALWAYS);
 

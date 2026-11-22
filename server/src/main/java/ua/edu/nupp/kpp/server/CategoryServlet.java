@@ -3,7 +3,6 @@ package ua.edu.nupp.kpp.server;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import javax.servlet.ServletException;
-import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -12,7 +11,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 
-@WebServlet("/categories")
+
 public class CategoryServlet extends HttpServlet {
     private final CategoryService categoryService = new CategoryService();
     private final ObjectMapper objectMapper = new ObjectMapper();
